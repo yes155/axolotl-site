@@ -9,7 +9,7 @@ backend:
   name: github
   repo: yes155/axolotl-site
   branch: main
-  base_url: https://REPLACE-WITH-YOUR-OAUTH-WORKER.workers.dev
+  base_url: base_url: https://myaxolotl-cms-login.f-abdullah79.workers.dev
   auth_endpoint: /auth
 
 local_backend: true
