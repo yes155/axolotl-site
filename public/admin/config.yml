@@ -1,0 +1,129 @@
+# MyAxolotl editor (Decap CMS). Opens at https://myaxolotl.us/admin/
+#
+# BEFORE FIRST USE: replace base_url below with the address of your GitHub-login
+# worker (see CMS-SETUP.md, step 2). For editing on your own PC without any login
+# setup, run "npx decap-server" in the repo folder and open /admin/ locally:
+# local_backend is switched on automatically on localhost.
+
+backend:
+  name: github
+  repo: yes155/axolotl-site
+  branch: main
+  base_url: https://REPLACE-WITH-YOUR-OAUTH-WORKER.workers.dev
+  auth_endpoint: /auth
+
+local_backend: true
+
+# Every save becomes a draft pull request. Publishing = merging it, which
+# rebuilds the site. Nothing goes live until you click Publish.
+publish_mode: editorial_workflow
+
+media_folder: public/images
+public_folder: /images
+
+site_url: https://myaxolotl.us
+display_url: https://myaxolotl.us
+
+collections:
+  - name: articles
+    label: Articles
+    label_singular: Article
+    folder: content/articles
+    extension: html
+    format: frontmatter
+    create: true
+    slug: "{{fields.slug}}"
+    identifier_field: title
+    summary: "{{hub}} / {{title}}"
+    sortable_fields: ["title", "hub", "date_modified"]
+    view_groups:
+      - label: Section
+        field: hub
+    view_filters:
+      - label: Featured
+        field: featured
+        pattern: true
+    fields:
+      - label: Title (H1)
+        name: title
+        widget: string
+      - label: Browser/search title
+        name: title_tag
+        widget: string
+        hint: "The title shown in Google results and the browser tab."
+      - label: URL path
+        name: slug
+        widget: string
+        hint: "e.g. diet/best-foods-list. Do NOT change this on existing articles; it changes the live URL."
+      - label: Section
+        name: hub
+        widget: select
+        options:
+          - "axolotls"
+          - "tank-setup"
+          - "diet"
+          - "health"
+          - "legal"
+          - "cost-and-buying"
+          - "morphs"
+          - "breeding"
+          - "gifts-and-merch"
+          - "care-basics"
+          - "biology-and-science"
+          - "axolotl-in-culture"
+      - label: Article number
+        name: num
+        widget: number
+        value_type: int
+        default: 900
+        hint: "Leave as is. Controls ordering inside a section."
+      - label: Featured on homepage
+        name: featured
+        widget: boolean
+        default: false
+        required: false
+      - label: Meta description
+        name: meta_description
+        widget: text
+        hint: "Shown in Google results. About 150 to 160 characters."
+      - label: Intro (standfirst)
+        name: intro
+        widget: text
+        hint: "The bold summary under the title and on listing cards."
+      - label: First published
+        name: date_published
+        widget: datetime
+        format: "YYYY-MM-DD"
+        date_format: "YYYY-MM-DD"
+        time_format: false
+      - label: Last updated
+        name: date_modified
+        widget: datetime
+        format: "YYYY-MM-DD"
+        date_format: "YYYY-MM-DD"
+        time_format: false
+        hint: "Update this whenever you change the article."
+      - label: Hero image
+        name: hero_image
+        widget: object
+        fields:
+          - { label: Image path, name: url, widget: image, hint: "Upload or pick an image; it is stored in public/images." }
+          - { label: Alt text, name: alt, widget: string }
+          - { label: Caption, name: caption, widget: text, required: false }
+          - { label: Width, name: width, widget: number, value_type: int, default: 1600 }
+          - { label: Height, name: height, widget: number, value_type: int, default: 900 }
+          - { label: Is a custom graphic, name: override, widget: boolean, default: false, required: false }
+          - { label: Image description (for Google), name: description, widget: text, required: false }
+          - { label: Image credit, name: credit, widget: string, required: false }
+      - label: FAQ for search engines (advanced)
+        name: faq_schema
+        widget: list
+        required: false
+        summary: "{{q}}"
+        hint: "Only used on pages whose Google FAQ data differs from the FAQ shown on the page. Leave empty on new articles: the visible FAQ is used automatically."
+        fields:
+          - { label: Question, name: q, widget: string }
+          - { label: Answer, name: a, widget: text }
+      - label: Article body
+        name: body
+        widget: html

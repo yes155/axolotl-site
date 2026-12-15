@@ -384,10 +384,117 @@ def first_paragraph_text(body_html, title):
     return ""
 
 
+CONTENT_DIR = ROOT / "content" / "articles"
+
+
+def normalize_managed_body(body):
+    """Keep CMS-edited bodies consistent with the site's markup conventions.
+
+    Idempotent on already-published content: renumbers heading ids (so the
+    table of contents always matches), wraps bare tables in .table-wrap, and
+    strips the inline presentation styles the stylesheet owns.
+    """
+    body = re.sub(r'\s*border-left\s*:\s*[^;"\']*;?', "", body)
+    body = re.sub(r'\s*(?:font-size|margin-top|margin-bottom|line-height)\s*:\s*[^;"\']*;?', "", body)
+    body = re.sub(r'\s+style=""', "", body)
+
+    wrap = '<div class="table-wrap">'
+    out, pos = [], 0
+    for m in re.finditer(r"<table\b.*?</table>", body, re.S):
+        out.append(body[pos:m.start()])
+        if body[:m.start()].rstrip().endswith(wrap):
+            out.append(m.group(0))
+        else:
+            out.append(wrap + m.group(0) + "</div>")
+        pos = m.end()
+    out.append(body[pos:])
+    body = "".join(out)
+
+    counter = {"i": 0}
+
+    def add_id(m):
+        tag, attrs = m.group(1), m.group(2)
+        attrs = re.sub(r'\s+id="[^"]*"', "", attrs)
+        n = counter["i"]
+        counter["i"] += 1
+        return f'<h{tag}{attrs} id="s{n}">'
+
+    return re.sub(r"<h([234])([^>]*)>", add_id, body)
+
+
+def load_content_articles():
+    """Load CMS-managed articles from content/articles/*.html.
+
+    Each file is YAML front matter (between --- lines) followed by the article
+    body as HTML. The body is already final (heading ids, links, FAQ markup), so
+    the docx-era patches in process_article_body() are skipped for these.
+    """
+    import yaml
+    found = {}
+    if not CONTENT_DIR.is_dir():
+        return found
+    for path in sorted(CONTENT_DIR.glob("*.html")):
+        raw = path.read_text(encoding="utf-8")
+        m = re.match(r"^---[ \t]*\n(.*?)\n---[ \t]*\n(.*)$", raw, re.S)
+        if not m:
+            print("  !! no front matter:", path.name)
+            continue
+        fm = yaml.safe_load(m.group(1)) or {}
+        body = normalize_managed_body(m.group(2))
+        slug = str(fm.get("slug", "")).strip("/")
+        if not slug:
+            print("  !! missing slug:", path.name)
+            continue
+        title = fm.get("title") or slug
+        headings = [
+            (int(lvl), re.sub(r"<[^>]+>", "", h).strip())
+            for lvl, h in re.findall(r"<h([234])[^>]*>(.*?)</h\1>", body, re.S)
+        ]
+        faq = []
+        for fm_ in re.finditer(
+                r'<details class="faq-item"><summary>(.*?)</summary>'
+                r'<div class="faq-answer">(.*?)</div></details>', body, re.S):
+            ans = re.sub(r"<[^>]+>", " ", fm_.group(2))
+            ans = re.sub(r"\s+", " ", ans).strip()
+            faq.append((html.unescape(fm_.group(1)), ans))
+        if fm.get("faq_schema"):
+            # Structured-data FAQ kept separately where it differs from the visible FAQ.
+            faq = [(str(i.get("q", "")), str(i.get("a", ""))) for i in (fm.get("faq_schema") or [])]
+        published = str(fm.get("date_published") or TODAY)
+        modified = str(fm.get("date_modified") or published)
+        hero = dict(fm.get("hero_image") or {})
+        found[slug] = {
+            "slug": slug,
+            "file": "",
+            "num": int(fm.get("num", 900)),
+            "hub": fm.get("hub") or slug.split("/")[0],
+            "title": title,
+            "title_tag": fm.get("title_tag") or title,
+            "meta": fm.get("meta_description", ""),
+            "intro": fm.get("intro", ""),
+            "body_html": body,
+            "headings": headings,
+            "faq": faq,
+            "embedded": {},
+            "words": words_from(body),
+            "featured": bool(fm.get("featured", False)),
+            "date_published": published,
+            "date_modified": modified,
+            "lastmod": modified,
+            "hero": hero,
+            "frozen": True,
+        }
+    return found
+
+
 def build_articles():
     """Return {slug: article_data}."""
     articles = {}
+    managed = load_content_articles()
     for fname, cfg in config.ARTICLES.items():
+        if cfg["slug"] in managed:
+            articles[cfg["slug"]] = managed[cfg["slug"]]
+            continue
         path = os.path.join(config.SOURCE_DIR, fname)
         if not os.path.exists(path):
             print("  !! missing:", fname)
@@ -419,6 +526,9 @@ def build_articles():
 
     # Build-level (HTML-authored) articles from config.
     for slug, cfg in config.CONFIG_ARTICLES.items():
+        if slug in managed:
+            articles[slug] = managed[slug]
+            continue
         articles[slug] = {
             "slug": cfg["slug"],
             "file": "",
@@ -441,7 +551,13 @@ def build_articles():
 
     # Phase 10 semantic layer: standfirst overrides, role callouts, section
     # expansions (applied to all articles, docx- or config-sourced alike).
+    # Articles created in the CMS that have no entry in config.py.
+    for slug, a in managed.items():
+        articles.setdefault(slug, a)
+
     for slug, a in articles.items():
+        if a.get("frozen"):
+            continue
         body_ovr = config.BODY_OVERRIDES.get(slug)
         if body_ovr:
             a["body_html"] = body_ovr
@@ -841,7 +957,7 @@ def build_image_map(articles):
     ensure_dir(IMG_DIR)
     img_map = {}
 
-    all_images = [f for f in os.listdir(SRC)
+    all_images = [f for f in (os.listdir(SRC) if os.path.isdir(SRC) else [])
                   if f.lower().endswith((".png", ".jpg", ".jpeg"))]
     by_num = {}
     for f in all_images:
@@ -855,6 +971,9 @@ def build_image_map(articles):
     }
 
     for slug, a in articles.items():
+        if a.get("frozen") and a.get("hero", {}).get("url"):
+            img_map[slug] = a["hero"]
+            continue
         override = config.HERO_IMAGE_OVERRIDES.get(slug)
         if override:
             src = config.HERO_IMAGE_DIR / override["file"]
@@ -1162,6 +1281,8 @@ def page_html(title, meta, canonical, content, active_href="",
 def process_article_body(a):
     """Heading ids, embed markers, and leading-title cleanup."""
     body = a["body_html"]
+    if a.get("frozen"):
+        return body
 
     # Strip side-tab accent borders from inline-styled content blocks.
     body = re.sub(r'\s*border-left\s*:\s*[^;"\']*;?', "", body)
@@ -1823,6 +1944,8 @@ FAQ_OVERRIDES = {
 
 
 def faq_items_for_article(a):
+    if a.get("frozen"):
+        return a.get("faq", [])
     if a["slug"] in FAQ_OVERRIDES:
         return FAQ_OVERRIDES[a["slug"]]
     return a.get("faq", [])
